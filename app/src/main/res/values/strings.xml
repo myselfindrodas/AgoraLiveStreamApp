@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">Agora Live Stream</string>
+    <string name="join_channel">Join Channel</string>
+    <string name="leave_channel">Leave Channel</string>
+    <string name="camera_on">Camera On</string>
+    <string name="camera_off">Camera Off</string>
+    <string name="mute">Mute</string>
+    <string name="unmute">Unmute</string>
+    <string name="switch_camera">Switch Camera</string>
+    <string name="connected">Connected</string>
+    <string name="disconnected">Disconnected</string>
+    <string name="connecting">Connecting...</string>
+    <string name="max_users_reached">Maximum 4 users allowed</string>
+    <string name="connection_failed">Connection failed</string>
+</resources>
