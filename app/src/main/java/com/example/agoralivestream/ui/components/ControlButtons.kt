@@ -34,7 +34,6 @@ fun ControlButtons(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Main Join/Leave Button
         Button(
             onClick = onJoinLeave,
             modifier = Modifier
@@ -58,7 +57,6 @@ fun ControlButtons(
             )
         }
 
-        // Control Buttons Row
         if (isJoined) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

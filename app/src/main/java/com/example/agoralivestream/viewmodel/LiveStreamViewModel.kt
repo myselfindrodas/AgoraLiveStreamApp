@@ -16,37 +16,64 @@ import kotlinx.coroutines.launch
 
 class LiveStreamViewModel(application: Application) : AndroidViewModel(application) {
 
-    // ⭐ Pass application context to AgoraManager
     private val agoraManager = AgoraManager(application.applicationContext)
 
     private val _uiState = MutableStateFlow(LiveStreamState())
     val uiState: StateFlow<LiveStreamState> = _uiState.asStateFlow()
 
     init {
-        // Initialize Agora Engine
         agoraManager.initializeEngine()
-
-        // Observe Agora state changes
         viewModelScope.launch {
             combine(
                 agoraManager.connectionState,
                 agoraManager.remoteUserIds,
                 agoraManager.localUserUid,
                 agoraManager.errorMessage,
-                agoraManager.userCount
-            ) { connectionState, remoteUsers, localUid, error, userCount ->
+                agoraManager.userCount,
+                agoraManager.remoteUserAudioMuted,
+                agoraManager.remoteUserVideoOn
+            ) { values ->
+                val connectionState = values[0] as ConnectionState
+                @Suppress("UNCHECKED_CAST")
+                val remoteUserIds = values[1] as List<Int>
+                val localUid = values[2] as Int
+                val error = values[3] as String?
+                val userCount = values[4] as Int
+                @Suppress("UNCHECKED_CAST")
+                val remoteMuted = values[5] as Map<Int, Boolean>
+                @Suppress("UNCHECKED_CAST")
+                val remoteVideoOn = values[6] as Map<Int, Boolean>
+                val remoteUsers = remoteUserIds.map { uid ->
+                    UserState(
+                        uid = uid,
+                        isVideoEnabled = remoteVideoOn.getOrDefault(uid, true),
+                        isAudioEnabled = !remoteMuted.getOrDefault(uid, false)
+                    )
+                }
                 _uiState.value.copy(
                     connectionState = connectionState,
                     isJoined = connectionState == ConnectionState.CONNECTED,
                     localUserUid = localUid,
-                    remoteUsers = remoteUsers.map { UserState(it) },
+                    remoteUsers = remoteUsers,
                     errorMessage = error,
-                    userCount = userCount
+                    userCount = userCount,
+                    localDisplayName = _uiState.value.localDisplayName,
+                    joinTimeMillis = _uiState.value.joinTimeMillis
                 )
             }.collect { newState ->
-                _uiState.value = newState
+                val prev = _uiState.value
+                val joinTime = when {
+                    newState.isJoined && !prev.isJoined -> System.currentTimeMillis()
+                    !newState.isJoined -> null
+                    else -> prev.joinTimeMillis
+                }
+                _uiState.value = newState.copy(joinTimeMillis = joinTime)
             }
         }
+    }
+
+    fun setLocalDisplayName(name: String?) {
+        _uiState.value = _uiState.value.copy(localDisplayName = name?.takeIf { it.isNotBlank() })
     }
 
     fun joinChannel() {
@@ -57,7 +84,8 @@ class LiveStreamViewModel(application: Application) : AndroidViewModel(applicati
         agoraManager.leaveChannel()
         _uiState.value = _uiState.value.copy(
             isLocalVideoEnabled = true,
-            isLocalAudioEnabled = true
+            isLocalAudioEnabled = true,
+            joinTimeMillis = null
         )
     }
 

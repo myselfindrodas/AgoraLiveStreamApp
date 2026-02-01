@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.asStateFlow
 
 class AgoraManager(context: Context) {
 
-    /** Use application context so engine survives activity re-creation and matches Agora requirements. */
     private val appContext: Context = context.applicationContext
 
     private var rtcEngine: RtcEngine? = null
@@ -45,13 +44,19 @@ class AgoraManager(context: Context) {
     private val _userCount = MutableStateFlow(0)
     val userCount: StateFlow<Int> = _userCount.asStateFlow()
 
+    private val _remoteUserAudioMuted = MutableStateFlow<Map<Int, Boolean>>(emptyMap())
+    val remoteUserAudioMuted: StateFlow<Map<Int, Boolean>> = _remoteUserAudioMuted.asStateFlow()
+
+    private val _remoteUserVideoOn = MutableStateFlow<Map<Int, Boolean>>(emptyMap())
+    val remoteUserVideoOn: StateFlow<Map<Int, Boolean>> = _remoteUserVideoOn.asStateFlow()
+
     companion object {
         private const val TAG = "AgoraManager"
     }
 
     private val rtcEventHandler = object : IRtcEngineEventHandler() {
         override fun onJoinChannelSuccess(channel: String?, uid: Int, elapsed: Int) {
-            Log.d(TAG, "✅ Join channel SUCCESS: channel=$channel, uid=$uid, elapsed=$elapsed")
+            Log.d(TAG, "Join channel success: channel=$channel, uid=$uid, elapsed=$elapsed")
             isJoining = false
             _localUserUid.value = uid
             _connectionState.value = ConnectionState.CONNECTED
@@ -60,11 +65,11 @@ class AgoraManager(context: Context) {
         }
 
         override fun onUserJoined(uid: Int, elapsed: Int) {
-            Log.d(TAG, "👤 Remote user joined: uid=$uid")
+            Log.d(TAG, "Remote user joined: uid=$uid")
             val currentUsers = _remoteUserIds.value.toMutableList()
 
             if (currentUsers.size + 1 >= Constants.MAX_USERS) {
-                Log.w(TAG, "⚠️ Maximum user limit reached. Cannot add user: $uid")
+                Log.w(TAG, "Maximum user limit reached. Cannot add user: $uid")
                 _errorMessage.value = "Maximum 4 users allowed in channel"
                 return
             }
@@ -77,33 +82,47 @@ class AgoraManager(context: Context) {
         }
 
         override fun onUserOffline(uid: Int, reason: Int) {
-            Log.d(TAG, "👋 Remote user offline: uid=$uid, reason=$reason")
+            Log.d(TAG, "Remote user offline: uid=$uid, reason=$reason")
             val currentUsers = _remoteUserIds.value.toMutableList()
             currentUsers.remove(uid)
             _remoteUserIds.value = currentUsers
             remoteSurfaceViews.remove(uid)
+            _remoteUserAudioMuted.value = _remoteUserAudioMuted.value - uid
+            _remoteUserVideoOn.value = _remoteUserVideoOn.value - uid
             updateUserCount()
             _errorMessage.value = null
         }
 
+        override fun onRemoteAudioStateChanged(uid: Int, state: Int, reason: Int, elapsed: Int) {
+            val muted = (state == AgoraConstants.REMOTE_AUDIO_STATE_STOPPED)
+            Log.d(TAG, "Remote user audio state: uid=$uid, state=$state, muted=$muted")
+            _remoteUserAudioMuted.value = _remoteUserAudioMuted.value + (uid to muted)
+        }
+
+        override fun onRemoteVideoStateChanged(uid: Int, state: Int, reason: Int, elapsed: Int) {
+            val videoOn = (state == AgoraConstants.REMOTE_VIDEO_STATE_DECODING)
+            Log.d(TAG, "Remote user video state: uid=$uid, state=$state, videoOn=$videoOn")
+            _remoteUserVideoOn.value = _remoteUserVideoOn.value + (uid to videoOn)
+        }
+
         override fun onConnectionStateChanged(state: Int, reason: Int) {
-            Log.d(TAG, "🔄 Connection state changed: state=$state, reason=$reason")
+            Log.d(TAG, "Connection state changed: state=$state, reason=$reason")
 
             when (reason) {
                 AgoraConstants.CONNECTION_CHANGED_INVALID_APP_ID -> {
-                    _errorMessage.value = "❌ Invalid App ID. Please check your Agora App ID."
+                    _errorMessage.value = "Invalid App ID. Please check your Agora App ID."
                     Log.e(TAG, "INVALID APP ID!")
                 }
                 AgoraConstants.CONNECTION_CHANGED_INVALID_CHANNEL_NAME -> {
-                    _errorMessage.value = "❌ Invalid channel name"
+                    _errorMessage.value = "Invalid channel name"
                     Log.e(TAG, "INVALID CHANNEL NAME!")
                 }
                 AgoraConstants.CONNECTION_CHANGED_INVALID_TOKEN -> {
-                    _errorMessage.value = "❌ Invalid or expired token"
+                    _errorMessage.value = "Invalid or expired token"
                     Log.e(TAG, "INVALID TOKEN!")
                 }
                 AgoraConstants.CONNECTION_CHANGED_REJECTED_BY_SERVER -> {
-                    _errorMessage.value = "❌ Rejected by server"
+                    _errorMessage.value = "Rejected by server"
                     Log.e(TAG, "REJECTED BY SERVER!")
                 }
             }
@@ -128,13 +147,13 @@ class AgoraManager(context: Context) {
         }
 
         override fun onConnectionLost() {
-            Log.w(TAG, "⚠️ Connection lost")
+            Log.w(TAG, "Connection lost")
             _connectionState.value = ConnectionState.RECONNECTING
             _errorMessage.value = "Connection lost. Reconnecting..."
         }
 
         override fun onError(err: Int) {
-            Log.e(TAG, "❌ Agora error code: $err")
+            Log.e(TAG, "Agora error code: $err")
             isJoining = false
 
             val errorMsg = when (err) {
@@ -149,7 +168,7 @@ class AgoraManager(context: Context) {
 
         override fun onNetworkQuality(uid: Int, txQuality: Int, rxQuality: Int) {
             if (txQuality >= 4 || rxQuality >= 4) {
-                Log.w(TAG, "⚠️ Poor network quality: tx=$txQuality, rx=$rxQuality")
+                Log.w(TAG, "Poor network quality: tx=$txQuality, rx=$rxQuality")
             }
         }
     }
@@ -160,20 +179,19 @@ class AgoraManager(context: Context) {
 
     fun initializeEngine(): Boolean {
         if (isInitialized && rtcEngine != null) {
-            Log.d(TAG, "✅ RTC Engine already initialized")
+            Log.d(TAG, "RTC Engine already initialized")
             return true
         }
 
         return try {
-            // Validate App ID
             if (Constants.AGORA_APP_ID.isEmpty() ||
                 Constants.AGORA_APP_ID == "YOUR_AGORA_APP_ID_HERE") {
-                Log.e(TAG, "❌ App ID is not configured!")
+                Log.e(TAG, "App ID is not configured!")
                 _errorMessage.value = "Please configure your Agora App ID"
                 return false
             }
 
-            Log.d(TAG, "🚀 Initializing RTC Engine...")
+            Log.d(TAG, "Initializing RTC Engine...")
             Log.d(TAG, "   App ID: ${Constants.AGORA_APP_ID}")
             Log.d(TAG, "   Context: ${appContext.javaClass.simpleName}")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -186,7 +204,7 @@ class AgoraManager(context: Context) {
                 mEventHandler = rtcEventHandler
             }
 
-            Log.d(TAG, "📦 Creating RTC Engine...")
+            Log.d(TAG, "Creating RTC Engine...")
             val holder = arrayOfNulls<RtcEngine>(1)
             val onMainThread = Looper.myLooper() == Looper.getMainLooper()
             if (onMainThread) {
@@ -205,39 +223,25 @@ class AgoraManager(context: Context) {
             rtcEngine = holder[0]
 
             if (rtcEngine == null) {
-                Log.e(TAG, "❌ RtcEngine.create() returned null (often due to native lib load failure)")
+                Log.e(TAG, "RtcEngine.create() returned null")
                 Log.e(TAG, "   Ensure device/emulator ABI is supported: armeabi-v7a, arm64-v8a, x86, x86_64")
                 _errorMessage.value = "Failed to initialize Agora SDK. Check device ABI and try a real device."
                 return false
             }
 
-            Log.d(TAG, "✅ RTC Engine created: ${rtcEngine?.javaClass?.simpleName}")
-
-            // Configure the engine
-            Log.d(TAG, "⚙️ Configuring RTC Engine...")
+            Log.d(TAG, "RTC Engine created: ${rtcEngine?.javaClass?.simpleName}")
 
             rtcEngine?.enableVideo()
-            Log.d(TAG, "   ✓ Video enabled")
-
             rtcEngine?.setChannelProfile(AgoraConstants.CHANNEL_PROFILE_LIVE_BROADCASTING)
-            Log.d(TAG, "   ✓ Channel profile set to LIVE_BROADCASTING")
-
             rtcEngine?.setClientRole(AgoraConstants.CLIENT_ROLE_BROADCASTER)
-            Log.d(TAG, "   ✓ Client role set to BROADCASTER")
-
             rtcEngine?.enableAudio()
-            Log.d(TAG, "   ✓ Audio enabled")
 
             isInitialized = true
-            Log.d(TAG, "✅ RTC Engine initialized successfully")
+            Log.d(TAG, "RTC Engine initialized successfully")
             true
 
         } catch (e: Throwable) {
-            // ⭐ FIXED: Catch Throwable to handle UnsatisfiedLinkError (native lib failure)
-            Log.e(TAG, "❌ Failed to initialize RTC Engine", e)
-            Log.e(TAG, "   Exception type: ${e.javaClass.simpleName}")
-            Log.e(TAG, "   Message: ${e.message}")
-            e.printStackTrace()
+            Log.e(TAG, "Failed to initialize RTC Engine", e)
             _errorMessage.value = "Failed to initialize: ${e.message}"
             isInitialized = false
             false
@@ -245,28 +249,25 @@ class AgoraManager(context: Context) {
     }
 
     fun joinChannel(): Boolean {
-        // Prevent multiple join attempts
         if (isJoining) {
-            Log.w(TAG, "⚠️ Already joining channel, ignoring duplicate request")
+            Log.w(TAG, "Already joining channel, ignoring duplicate request")
             return false
         }
 
         if (_connectionState.value == ConnectionState.CONNECTED) {
-            Log.w(TAG, "⚠️ Already connected to channel")
+            Log.w(TAG, "Already connected to channel")
             return false
         }
 
-        // Ensure engine is initialized
         if (!isInitialized || rtcEngine == null) {
-            Log.e(TAG, "❌ RTC Engine not initialized, initializing now...")
+            Log.e(TAG, "RTC Engine not initialized, initializing now...")
             if (!initializeEngine()) {
-                Log.e(TAG, "❌ Failed to initialize engine")
+                Log.e(TAG, "Failed to initialize engine")
                 return false
             }
         }
 
         return try {
-            // Check user limit
             if (_remoteUserIds.value.size >= Constants.MAX_USERS - 1) {
                 _errorMessage.value = "Channel is full. Maximum 4 users allowed."
                 return false
@@ -284,11 +285,7 @@ class AgoraManager(context: Context) {
                 publishMicrophoneTrack = true
             }
 
-            Log.d(TAG, "🔗 Attempting to join channel...")
-            Log.d(TAG, "   Channel: ${Constants.CHANNEL_NAME}")
-            Log.d(TAG, "   App ID: ${Constants.AGORA_APP_ID}")
-            Log.d(TAG, "   Token: ${Constants.TOKEN ?: "null (testing mode)"}")
-            Log.d(TAG, "   User ID: ${Constants.USER_ID}")
+            Log.d(TAG, "Attempting to join channel: ${Constants.CHANNEL_NAME}")
 
             val result = rtcEngine?.joinChannel(
                 Constants.TOKEN,
@@ -297,30 +294,25 @@ class AgoraManager(context: Context) {
                 options
             )
 
-            Log.d(TAG, "📊 Join channel API result: $result")
-
             when {
                 result == null -> {
-                    Log.e(TAG, "❌ joinChannel returned NULL - RTC Engine issue")
+                    Log.e(TAG, "joinChannel returned null")
                     isJoining = false
                     _connectionState.value = ConnectionState.FAILED
                     _errorMessage.value = "SDK Error: joinChannel returned null"
                     return false
                 }
                 result != 0 -> {
-                    Log.e(TAG, "❌ joinChannel failed with error code: $result")
+                    Log.e(TAG, "joinChannel failed with error code: $result")
                     isJoining = false
                     _connectionState.value = ConnectionState.FAILED
                     _errorMessage.value = "Failed to join channel. Error code: $result"
                     return false
                 }
-                else -> {
-                    Log.d(TAG, "✅ joinChannel API call successful, waiting for callback...")
-                    return true
-                }
+                else -> return true
             }
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Exception while joining channel", e)
+            Log.e(TAG, "Exception while joining channel", e)
             isJoining = false
             _errorMessage.value = "Failed to join: ${e.message}"
             _connectionState.value = ConnectionState.FAILED
@@ -339,16 +331,16 @@ class AgoraManager(context: Context) {
             _errorMessage.value = null
             localSurfaceView = null
             remoteSurfaceViews.clear()
-            Log.d(TAG, "✅ Left channel successfully")
+            Log.d(TAG, "Left channel successfully")
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Failed to leave channel", e)
+            Log.e(TAG, "Failed to leave channel", e)
         }
     }
 
     fun setupLocalVideo(container: FrameLayout): SurfaceView? {
         return try {
             if (rtcEngine == null) {
-                Log.e(TAG, "❌ Cannot setup local video - RTC Engine is null")
+                Log.e(TAG, "Cannot setup local video - RTC Engine is null")
                 return null
             }
 
@@ -364,10 +356,10 @@ class AgoraManager(context: Context) {
 
             rtcEngine?.startPreview()
             localSurfaceView = surfaceView
-            Log.d(TAG, "✅ Local video setup complete")
+            Log.d(TAG, "Local video setup complete")
             surfaceView
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Failed to setup local video", e)
+            Log.e(TAG, "Failed to setup local video", e)
             null
         }
     }
@@ -375,7 +367,7 @@ class AgoraManager(context: Context) {
     fun setupRemoteVideo(uid: Int, container: FrameLayout): SurfaceView? {
         return try {
             if (rtcEngine == null) {
-                Log.e(TAG, "❌ Cannot setup remote video - RTC Engine is null")
+                Log.e(TAG, "Cannot setup remote video - RTC Engine is null")
                 return null
             }
 
@@ -389,10 +381,10 @@ class AgoraManager(context: Context) {
             ))
 
             remoteSurfaceViews[uid] = surfaceView
-            Log.d(TAG, "✅ Remote video setup for uid: $uid")
+            Log.d(TAG, "Remote video setup for uid: $uid")
             surfaceView
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Failed to setup remote video for uid: $uid", e)
+            Log.e(TAG, "Failed to setup remote video for uid: $uid", e)
             null
         }
     }
@@ -404,17 +396,17 @@ class AgoraManager(context: Context) {
         } else {
             rtcEngine?.stopPreview()
         }
-        Log.d(TAG, "📹 Local video ${if (enable) "enabled" else "disabled"}")
+        Log.d(TAG, "Local video ${if (enable) "enabled" else "disabled"}")
     }
 
     fun toggleLocalAudio(enable: Boolean) {
         rtcEngine?.enableLocalAudio(enable)
-        Log.d(TAG, "🎤 Local audio ${if (enable) "enabled" else "disabled"}")
+        Log.d(TAG, "Local audio ${if (enable) "enabled" else "disabled"}")
     }
 
     fun switchCamera() {
         rtcEngine?.switchCamera()
-        Log.d(TAG, "🔄 Camera switched")
+        Log.d(TAG, "Camera switched")
     }
 
     fun destroy() {
@@ -427,9 +419,9 @@ class AgoraManager(context: Context) {
             rtcEngine = null
             localSurfaceView = null
             remoteSurfaceViews.clear()
-            Log.d(TAG, "🗑️ RTC Engine destroyed")
+            Log.d(TAG, "RTC Engine destroyed")
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Failed to destroy RTC Engine", e)
+            Log.e(TAG, "Failed to destroy RTC Engine", e)
         }
     }
 }
