@@ -1,6 +1,9 @@
 package com.example.agoralivestream
 
 import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.SurfaceView
 import android.widget.FrameLayout
@@ -16,7 +19,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-class AgoraManager(private val context: Context) {
+class AgoraManager(context: Context) {
+
+    /** Use application context so engine survives activity re-creation and matches Agora requirements. */
+    private val appContext: Context = context.applicationContext
 
     private var rtcEngine: RtcEngine? = null
     private var localSurfaceView: SurfaceView? = null
@@ -146,8 +152,6 @@ class AgoraManager(private val context: Context) {
                 Log.w(TAG, "⚠️ Poor network quality: tx=$txQuality, rx=$rxQuality")
             }
         }
-
-
     }
 
     private fun updateUserCount() {
@@ -171,21 +175,39 @@ class AgoraManager(private val context: Context) {
 
             Log.d(TAG, "🚀 Initializing RTC Engine...")
             Log.d(TAG, "   App ID: ${Constants.AGORA_APP_ID}")
-            Log.d(TAG, "   Context: ${context.javaClass.simpleName}")
+            Log.d(TAG, "   Context: ${appContext.javaClass.simpleName}")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                Log.d(TAG, "   ABIs: ${Build.SUPPORTED_ABIS.joinToString()}")
+            }
 
-            // ⭐ FIXED: Use context directly, not context.applicationContext
             val config = RtcEngineConfig().apply {
-                mContext = context  // ✅ Changed from context.applicationContext
+                mContext = appContext
                 mAppId = Constants.AGORA_APP_ID
                 mEventHandler = rtcEventHandler
             }
 
             Log.d(TAG, "📦 Creating RTC Engine...")
-            rtcEngine = RtcEngine.create(config)
+            val holder = arrayOfNulls<RtcEngine>(1)
+            val onMainThread = Looper.myLooper() == Looper.getMainLooper()
+            if (onMainThread) {
+                holder[0] = RtcEngine.create(config)
+            } else {
+                val lock = Object()
+                Handler(Looper.getMainLooper()).post {
+                    try {
+                        holder[0] = RtcEngine.create(config)
+                    } finally {
+                        synchronized(lock) { lock.notifyAll() }
+                    }
+                }
+                synchronized(lock) { lock.wait(10_000) }
+            }
+            rtcEngine = holder[0]
 
             if (rtcEngine == null) {
-                Log.e(TAG, "❌ RtcEngine.create() returned null")
-                _errorMessage.value = "Failed to initialize Agora SDK"
+                Log.e(TAG, "❌ RtcEngine.create() returned null (often due to native lib load failure)")
+                Log.e(TAG, "   Ensure device/emulator ABI is supported: armeabi-v7a, arm64-v8a, x86, x86_64")
+                _errorMessage.value = "Failed to initialize Agora SDK. Check device ABI and try a real device."
                 return false
             }
 
@@ -210,7 +232,8 @@ class AgoraManager(private val context: Context) {
             Log.d(TAG, "✅ RTC Engine initialized successfully")
             true
 
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // ⭐ FIXED: Catch Throwable to handle UnsatisfiedLinkError (native lib failure)
             Log.e(TAG, "❌ Failed to initialize RTC Engine", e)
             Log.e(TAG, "   Exception type: ${e.javaClass.simpleName}")
             Log.e(TAG, "   Message: ${e.message}")
@@ -220,8 +243,6 @@ class AgoraManager(private val context: Context) {
             false
         }
     }
-
-
 
     fun joinChannel(): Boolean {
         // Prevent multiple join attempts
@@ -331,7 +352,7 @@ class AgoraManager(private val context: Context) {
                 return null
             }
 
-            val surfaceView = RtcEngine.CreateRendererView(context)
+            val surfaceView = RtcEngine.CreateRendererView(appContext)
             surfaceView.setZOrderMediaOverlay(true)
             container.addView(surfaceView)
 
@@ -358,7 +379,7 @@ class AgoraManager(private val context: Context) {
                 return null
             }
 
-            val surfaceView = RtcEngine.CreateRendererView(context)
+            val surfaceView = RtcEngine.CreateRendererView(appContext)
             container.addView(surfaceView)
 
             rtcEngine?.setupRemoteVideo(VideoCanvas(

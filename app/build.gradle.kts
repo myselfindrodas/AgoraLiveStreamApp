@@ -20,12 +20,11 @@ android {
             useSupportLibrary = true
         }
 
-        // ⭐ CRITICAL: Add ndk filters
+        // ⭐ CRITICAL: Add ndk filters using standard syntax
         ndk {
-            abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64"))
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
         }
         multiDexEnabled = true
-
     }
 
     buildTypes {
@@ -59,7 +58,8 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
-        // ⭐ Don't exclude native libraries
+
+        // Extract native libs so Agora .so files load reliably (fixes RtcEngine.create() returning null on many devices/emulators)
         jniLibs {
             useLegacyPackaging = true
         }
@@ -84,8 +84,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.7.0")
 
-    // ⭐ AGORA SDK - Use full-sdk (not voice-sdk)
-    implementation("io.agora.rtc:full-sdk:4.2.6")
+    // Agora Video SDK (full-sdk for video; use applicationContext when creating engine)
+    implementation("io.agora.rtc:full-sdk:4.3.2")
 
     // Accompanist for permissions
     implementation("com.google.accompanist:accompanist-permissions:0.34.0")
